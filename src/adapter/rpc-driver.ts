@@ -115,6 +115,7 @@ function readStepOutput(asyncDir: string, index: number): string | null {
 export class RpcSubagentDriver implements SubagentDriver {
 	private readonly events: EventBus;
 	private readonly pollIntervalMs: number;
+	/** Per-spawn wait cap in ms; `Infinity` = unbounded. */
 	private readonly totalTimeoutMs: number;
 
 	constructor(
@@ -274,6 +275,7 @@ export class RpcSubagentDriver implements SubagentDriver {
 	}
 
 	async run(opts: SubagentOpts): Promise<SubagentResult> {
+		const timeoutMs = opts.timeoutMs ?? this.totalTimeoutMs;
 		const spawnParams: any = {
 			agent: opts.agent,
 			task: opts.task,
@@ -301,9 +303,9 @@ export class RpcSubagentDriver implements SubagentDriver {
 		const start = Date.now();
 		for (;;) {
 			await this.sleep(this.pollIntervalMs);
-			if (Date.now() - start > this.totalTimeoutMs) {
+			if (Date.now() - start > timeoutMs) {
 				throw new Error(
-					`subagent ${opts.agent} timed out after ${this.totalTimeoutMs}ms`,
+					`subagent ${opts.agent} timed out after ${timeoutMs}ms`,
 				);
 			}
 			let statusData: any;
@@ -334,6 +336,7 @@ export class RpcSubagentDriver implements SubagentDriver {
 	}
 
 	async fanout(opts: FanoutOpts): Promise<FanoutResult> {
+		const timeoutMs = opts.timeoutMs ?? this.totalTimeoutMs;
 		const spawnParams: any = {
 			tasks: opts.tasks.map((task) => ({
 				agent: task.agent,
@@ -362,8 +365,8 @@ export class RpcSubagentDriver implements SubagentDriver {
 		const start = Date.now();
 		for (;;) {
 			await this.sleep(this.pollIntervalMs);
-			if (Date.now() - start > this.totalTimeoutMs) {
-				throw new Error(`fanout timed out after ${this.totalTimeoutMs}ms`);
+			if (Date.now() - start > timeoutMs) {
+				throw new Error(`fanout timed out after ${timeoutMs}ms`);
 			}
 			let statusData: any;
 			try {

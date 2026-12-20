@@ -47,7 +47,7 @@ end
 | `exec(cmd)` | Run a shell command, return stdout |
 | `todo("action", params?)` | Manage pi-todo lists: `"create"`, `"add"`, `"next"`, `"update"`, `"show"`, `"purge"`. If pi-todo isn't installed, this function is absent. |
 | `schema{ key = type, … }` | Build a schema for structured output |
-| `set_options{…}` / `reset_options()` | Set per-step defaults (context, model, cwd) |
+| `set_options{…}` / `reset_options()` | Set per-step defaults (context, model, cwd, timeoutMs) |
 
 Schema types: `str`, `bool`, `num`, `list(t)`, `enum(…)`, `optional(t)`,
 `describe(t, "…")`.
@@ -89,6 +89,15 @@ agent roles. A child failure halts the workflow after outcomes are collected.
 Use `fresh` or `fork`, never `continue`. Prefer read-only tasks; concurrent
 writers require `worktree=true` and explicit reconciliation. Separate
 `subagent():await()` calls are sequential.
+
+## Subagent timeouts
+
+`subagent{timeoutMs=…}` and `fanout{timeoutMs=…}` override how long the
+workflow waits for that step (default: `PI_WORKFLOWS_SUBAGENT_TIMEOUT_MS`, else
+5 min). `timeoutMs = 0` / `"unlimited"` waits forever. Set a workflow-wide
+default with `set_options{timeoutMs=…}`. On `fanout` it applies to the whole
+group. The whole-workflow wall-clock cap (`PI_WORKFLOWS_TIMEOUT_MS`, default
+10 min) is separate and only checked between steps.
 
 ## Composition
 

@@ -37,6 +37,8 @@ export interface SubagentOpts {
 	model?: string;
 	cwd?: string;
 	outputSchema?: JsonSchema;
+	/** Per-call wait timeout in ms; `0` or `Infinity` = unbounded; omit for driver default. */
+	timeoutMs?: number;
 }
 export interface SubagentResult {
 	text: string;
@@ -59,6 +61,8 @@ export interface FanoutOpts {
 	concurrency?: number;
 	cwd?: string;
 	worktree?: boolean;
+	/** Group-level wait timeout in ms; `0` or `Infinity` = unbounded; omit for driver default. */
+	timeoutMs?: number;
 }
 
 /** Stable, input-ordered result for a child in a fan-out. */

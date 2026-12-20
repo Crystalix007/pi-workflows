@@ -13,6 +13,7 @@ import { SdkPromptDriver } from "./adapter/sdk-driver.ts";
 import { RpcSubagentDriver } from "./adapter/rpc-driver.ts";
 import { NodeExecDriver } from "./adapter/pi-exec.ts";
 import { resolve, resolveInline } from "./discovery.ts";
+import { subagentTimeoutMs, workflowTimeoutMs } from "./config.ts";
 import { todoAvailable } from "./adapter/todo.ts";
 
 let _modelRegistry: ModelRegistry | undefined;
@@ -179,7 +180,11 @@ async function runWorkflow(
 
 	// Build real drivers — pass modelRegistry to SdkPromptDriver for per-step model resolution
 	const promptDriver = new SdkPromptDriver(modelRegistry);
-	const subagentDriver = new RpcSubagentDriver(pi.events);
+	const subagentDriver = new RpcSubagentDriver(
+		pi.events,
+		2000,
+		subagentTimeoutMs(),
+	);
 	const execDriver = new NodeExecDriver();
 
 	const primitives = createPrimitives(
@@ -193,7 +198,7 @@ async function runWorkflow(
 
 	const runtime = await LuaRuntime.create(primitives, {
 		cpuSliceMs: 1000,
-		totalTimeoutMs: 600_000, // 10 minutes
+		totalTimeoutMs: workflowTimeoutMs(),
 	});
 
 	try {

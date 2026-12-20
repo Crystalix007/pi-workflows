@@ -83,6 +83,47 @@ until false
 
 Files named `<foo>.lua` are available as `/wf foo`.
 
+## Runtime limits & configuration
+
+Two wall-clock timeouts bound a workflow; both are configurable via
+environment variables. Each accepts a positive number of milliseconds, or
+`0` / `off` / `none` / `unlimited` / `infinity` to disable the limit.
+
+| Env var | What it bounds | Default |
+|---|---|---|
+| `PI_WORKFLOWS_TIMEOUT_MS` | Whole-workflow wall-clock cap | `600000` (10 min) |
+| `PI_WORKFLOWS_SUBAGENT_TIMEOUT_MS` | Wait for one `subagent()` / `fanout()` step | `300000` (5 min) |
+
+For a workflow that must run for days, disable both:
+
+```sh
+PI_WORKFLOWS_TIMEOUT_MS=0 PI_WORKFLOWS_SUBAGENT_TIMEOUT_MS=0 pi
+```
+
+A workflow can also override the wait timeout for its own `subagent()` /
+`fanout()` calls, per step or as a default:
+
+```lua
+set_options{ timeoutMs = 3_600_000 }       -- default 1h for this workflow
+subagent{ agent = "worker", task = "" }:await()
+
+-- per call; 0 (or "unlimited") means wait forever
+local res = fanout{ timeoutMs = 0, tasks = { … } }:await()
+```
+
+`timeoutMs` must be a non-negative number of milliseconds or an unbounded
+sentinel (`0`, `"off"`, `"none"`, `"unlimited"`, `"infinity"`); an omitted
+`timeoutMs` falls back to `set_options`, then to `PI_WORKFLOWS_SUBAGENT_TIMEOUT_MS`
+then the 5-minute default. On `fanout` the override applies to the group as a
+whole (all tasks share one wait loop). The whole-workflow cap still applies
+unless `PI_WORKFLOWS_TIMEOUT_MS=0`.
+
+Note the whole-workflow cap is checked between steps (after each `:await()`),
+so a single in-flight call is only cut off by its own step timeout. Runaway
+Lua loops are still capped by the per-slice CPU budget (1000 ms per resume),
+which is independent of these limits and does not count time spent awaiting a
+primitive.
+
 ## Context modes
 
 Set per-step or for the whole workflow:

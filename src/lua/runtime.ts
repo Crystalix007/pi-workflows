@@ -32,7 +32,7 @@ const INSTRUCTION_HOOK_COUNT = 1000;
 export interface RuntimeOptions {
 	/** Per-resume Lua CPU budget in ms (default 1000). */
 	cpuSliceMs?: number;
-	/** Hard wall-clock cap on a single run in ms (default 300000). */
+	/** Hard wall-clock cap on a single run in ms (default 300000; `Infinity` = unbounded). */
 	totalTimeoutMs?: number;
 	/** Open Lua standard libraries (default true). */
 	openStandardLibs?: boolean;

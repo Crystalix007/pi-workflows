@@ -22,6 +22,7 @@ import {
 	DEFAULT_POLICY,
 } from "../policy.ts";
 import { callTodo, todoAvailable } from "./todo.ts";
+import { normalizeTimeoutOverride } from "../config.ts";
 
 export type {
 	AdapterDrivers,
@@ -48,6 +49,7 @@ interface WorkflowOptions {
 	context?: "continue" | "fork" | "fresh";
 	model?: string;
 	cwd?: string;
+	timeoutMs?: number;
 }
 
 export interface AdapterOptions {
@@ -70,23 +72,27 @@ export function createPrimitives(
 			opts.context = o.context as WorkflowOptions["context"];
 		if (o.model !== undefined) opts.model = o.model as string;
 		if (o.cwd !== undefined) opts.cwd = o.cwd as string;
+		if (o.timeoutMs !== undefined)
+			opts.timeoutMs = normalizeTimeoutOverride(o.timeoutMs, "set_options");
 	}
 	function reset_options() {
 		delete opts.context;
 		delete opts.model;
 		delete opts.cwd;
+		delete opts.timeoutMs;
 	}
 
 	// ---- prompt(text, schema?) => any ----
 	const rawPrompt: PromptFn = async (text, schemaTable) => {
-		const promptOpts: PromptOpts = { text, ...opts } as PromptOpts;
+		const { timeoutMs: _defaultTimeout, ...promptDefaults } = opts;
+		const promptOpts: PromptOpts = { text, ...promptDefaults } as PromptOpts;
 		if (schemaTable && typeof schemaTable === "object") {
 			promptOpts.schema = luaSchemaToJsonSchema(
 				schemaTable as Record<string, any>,
 			);
 		}
 		const res = await drivers.prompt.run(promptOpts);
-		return promptOpts.schema !== undefined ? res.result : res.text;
+		return promptOpts.schema === undefined ? res.text : res.result;
 	};
 	const promptFn = withPolicy("prompt", rawPrompt, pctx);
 
@@ -104,6 +110,9 @@ export function createPrimitives(
 			model: (luaOpts.model as string) ?? opts.model,
 			cwd: (luaOpts.cwd as string) ?? opts.cwd,
 		};
+		const timeoutMs =
+			normalizeTimeoutOverride(luaOpts.timeoutMs, "subagent") ?? opts.timeoutMs;
+		if (timeoutMs !== undefined) o.timeoutMs = timeoutMs;
 		if (luaOpts.outputSchema && typeof luaOpts.outputSchema === "object") {
 			o.outputSchema = luaSchemaToJsonSchema(
 				luaOpts.outputSchema as Record<string, any>,
@@ -173,6 +182,9 @@ export function createPrimitives(
 			cwd: groupCwd,
 			worktree: luaOpts.worktree as boolean | undefined,
 		};
+		const timeoutMs =
+			normalizeTimeoutOverride(luaOpts.timeoutMs, "fanout") ?? opts.timeoutMs;
+		if (timeoutMs !== undefined) fanoutOpts.timeoutMs = timeoutMs;
 		return drivers.subagent.fanout(fanoutOpts);
 	};
 	// Retrying after a successful launch can duplicate concurrent side effects.
