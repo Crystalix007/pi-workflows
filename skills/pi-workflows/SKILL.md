@@ -49,8 +49,21 @@ end
 | `schema{ key = type, … }` | Build a schema for structured output |
 | `set_options{…}` / `reset_options()` | Set per-step defaults (context, model, cwd, timeoutMs) |
 
-Schema types: `str`, `bool`, `num`, `list(t)`, `enum(…)`, `optional(t)`,
+Schema types: `str`, `bool`, `num`, `list(t)`, `object{…}`, `enum(…)`, `optional(t)`,
 `describe(t, "…")`.
+
+Field order matters for grammar-constrained output. Lua table iteration loses
+source order, so without an explicit order fields are emitted alphabetically.
+Declare order with the name/type shorthand or an `__order` array:
+
+```lua
+schema{ "uid", str, "focus", num, "verdict", enum("keep", "reject") }
+
+schema{
+  __order = {"uid", "focus", "verdict"},
+  uid = str, focus = num, verdict = enum("keep", "reject"),
+}
+```
 
 ## Control flow
 

@@ -53,9 +53,36 @@ inline script.
 | `fanout{tasks={…}, concurrency?}` | Run independent subagents concurrently through pi-subagents. |
 | `exec(cmd)` | Run a shell command. |
 | `todo(action, params?)` | Manage hierarchical todo lists (if pi-todo is installed). |
-| `schema{ key = type, … }` | Describe what you want back (`str`, `bool`, `num`, `list(…)`, `enum(…)`, `optional(…)`). |
+| `schema{ key = type, … }` | Describe what you want back (`str`, `bool`, `num`, `list(…)`, `object{…}`, `enum(…)`, `optional(…)`). |
 
 See **[TODO-INTEGRATION.md](TODO-INTEGRATION.md)** for delegation loops, subtree syntax, and real workflow patterns with `todo()`.
+
+### Schema field order
+
+Lua table iteration does not preserve source order, so `schema{ a = str, b = num }`
+emits fields deterministically alphabetically unless you declare an order. Use
+the ordered name/type shorthand, or add `__order` to a named-field schema:
+
+```lua
+-- Ordered shorthand (single place to edit):
+local frameSchema = schema{
+  "uid", str,
+  "subject", describe(str, "what is visible"),
+  "focus", num,
+  "verdict", enum("keep", "reject"),
+}
+
+-- Or keep key = type syntax with an explicit order:
+local check = schema{
+  __order = {"quality", "issues"},
+  quality = enum("high", "medium", "low"),
+  issues = optional(list(str)),
+}
+```
+
+Fields omitted from `__order` are appended alphabetically, and `__order` works
+on nested `object{…}` schemas too. Unknown or duplicate names throw rather than
+silently reordering.
 
 Plus standard Lua: loops, `if`/`else`, variables, functions. Runaway loops are
 automatically capped.
