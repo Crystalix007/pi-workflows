@@ -69,11 +69,11 @@ interface AsyncChildResult {
 
 /** Raised after launched fan-out children complete unsuccessfully. */
 export class FanoutError extends Error {
-	constructor(
-		message: string,
-		readonly result: FanoutResult,
-	) {
+	readonly result: FanoutResult;
+
+	constructor(message: string, result: FanoutResult) {
 		super(message);
+		this.result = result;
 	}
 }
 

@@ -169,6 +169,59 @@ Fan-outs should be read-only. For concurrent writers, explicitly set
 `worktree = true` and reconcile the resulting worktrees; never let writers
 share the active worktree. `context` must be `fresh` or `fork`.
 
+## Running workflows from outside Pi
+
+`pi-workflows` can be called programmatically without attaching to a running
+Pi process. Each invocation **spawns a fresh Pi session through the SDK**,
+loads the configured Pi extensions (including `pi-subagents`, so `subagent()`
+and `fanout()` still use its native RPC bridge), runs the workflow inside that
+session, and tears it down. The new session gets its own model registry,
+working directory, event bus, and `pi-workflows` progress entries.
+
+### CLI
+
+```sh
+# Package bin, or run directly with Node.
+pi-workflows run my-plan --args '{"ticket": 123}'
+pi-workflows run --path ./plan.lua --args @args.json
+pi-workflows run --inline 'return exec("echo hi"):await()'
+
+# Ephemeral session (no session file written)
+pi-workflows run my-plan --memory --json
+```
+
+Options: `--cwd <dir>` for the new session, `--agent-dir <dir>` for Pi config,
+`--memory` for an in-memory session (default creates a new persistent session
+file), `--no-extensions` to skip extension loading, `--timeout <ms>` to override
+the workflow wall-clock cap, and `--quiet` / `--json` for output control.
+
+### Programmatic API
+
+```ts
+import { runWorkflowInNewSession } from "./src/external.ts";
+
+const { result, sessionId, sessionFile } = await runWorkflowInNewSession({
+  specifier: "my-plan",
+  kind: "name", // "name" | "path" | "inline"
+  args: { ticket: 123 },
+  cwd: process.cwd(),
+  sessionMode: "memory", // or "persist" (default)
+});
+console.log(result);
+```
+
+Pass a `logger` (`WorkflowLogger`) to observe `runStart` / `step` / `runEnd`
+events. Progress is also appended to the newly created Pi session as
+`pi-workflows` custom entries, so the session can be inspected or resumed with
+Pi afterwards.
+
+### Standalone setup
+
+Standalone Node execution needs the SDK dependencies available; this package
+now declares `typebox` alongside the Pi SDK dev dependency. Use Node 24 (or a
+TS-aware loader) when running `src/cli.ts` directly, or install the package and
+invoke the `pi-workflows` bin.
+
 ## More
 
 - **Agents:** see `.pi/skills/pi-workflows/SKILL.md` for the full primitive reference.

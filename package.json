@@ -5,18 +5,29 @@
   "type": "module",
   "description": "Programmatic agentic workflows for Pi via embedded Lua, delegating to pi-subagents.",
   "main": "src/index.ts",
-  "scripts": {},
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "cli": "node src/cli.ts"
+  },
   "dependencies": {
+    "typebox": "^1.1.38",
     "wasmoon": "^1.16.0"
   },
   "pi": {
-    "extensions": ["./src/index.ts"],
-    "skills": ["./skills/pi-workflows"]
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "skills": [
+      "./skills/pi-workflows"
+    ]
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^0.80.3",
     "@sinclair/typebox": "^0.34.50",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
+  },
+  "bin": {
+    "pi-workflows": "./src/cli.ts"
   }
 }

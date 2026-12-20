@@ -3,18 +3,8 @@ import type {
 	ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { LuaRuntime } from "./lua/runtime.ts";
-import {
-	createPrimitives,
-	LUA_SCHEMA_PREAMBLE,
-	NoopLogger,
-} from "./adapter/index.ts";
-import { SdkPromptDriver } from "./adapter/sdk-driver.ts";
-import { RpcSubagentDriver } from "./adapter/rpc-driver.ts";
-import { NodeExecDriver } from "./adapter/pi-exec.ts";
-import { resolve, resolveInline } from "./discovery.ts";
-import { subagentTimeoutMs, workflowTimeoutMs } from "./config.ts";
 import { todoAvailable } from "./adapter/todo.ts";
+import { runWorkflow, type WorkflowSourceKind } from "./runner.ts";
 
 let _modelRegistry: ModelRegistry | undefined;
 
@@ -53,13 +43,13 @@ export default function (pi: ExtensionAPI) {
 				specifier = trimmed.slice(3).trim();
 			}
 			try {
-				const result = await runWorkflow(
-					pi,
+				const result = await runWorkflow({
+					events: pi.events,
 					specifier,
 					kind,
-					undefined,
-					ctx.modelRegistry,
-				);
+					modelRegistry: ctx.modelRegistry,
+					cwd: ctx.cwd,
+				});
 				ctx.ui.notify(`Workflow done.`, "info");
 				if (result !== undefined) {
 					// Print the result so the user can see it.
@@ -118,23 +108,16 @@ export default function (pi: ExtensionAPI) {
 			),
 		}),
 		async execute(_toolCallId, params) {
-			const source =
-				params.name != null
-					? ({ kind: "name", value: String(params.name) } as const)
-					: params.path != null
-						? ({ kind: "path", value: String(params.path) } as const)
-						: ({
-								kind: "inline",
-								value: String(params.inline ?? ""),
-							} as const);
+			const source = selectWorkflowSource(params);
 			try {
-				const result = await runWorkflow(
-					pi,
-					source.value,
-					source.kind,
-					params.args,
-					_modelRegistry,
-				);
+				const result = await runWorkflow({
+					events: pi.events,
+					specifier: source.value,
+					kind: source.kind,
+					args: params.args,
+					modelRegistry: _modelRegistry,
+					cwd: process.cwd(),
+				});
 				const text =
 					typeof result === "string" ? result : JSON.stringify(result);
 				return {
@@ -153,63 +136,16 @@ export default function (pi: ExtensionAPI) {
 	});
 }
 
-// ---- shared run logic ----
-async function runWorkflow(
-	pi: ExtensionAPI,
-	specifier: string,
-	kind: "name" | "path" | "inline" = "inline",
-	args?: unknown,
-	modelRegistry?: ModelRegistry,
-): Promise<unknown> {
-	let code: string;
-
-	switch (kind) {
-		case "inline":
-			code = resolveInline(specifier).code;
-			break;
-		case "path": {
-			const { readFileSync } = await import("node:fs");
-			code = readFileSync(specifier, "utf8");
-			break;
-		}
-		default: {
-			const r = resolve(specifier);
-			code = r.code;
-		}
+function selectWorkflowSource(params: {
+	name?: unknown;
+	path?: unknown;
+	inline?: unknown;
+}): { kind: WorkflowSourceKind; value: string } {
+	if (params.name != null) {
+		return { kind: "name", value: String(params.name) };
 	}
-
-	// Build real drivers — pass modelRegistry to SdkPromptDriver for per-step model resolution
-	const promptDriver = new SdkPromptDriver(modelRegistry);
-	const subagentDriver = new RpcSubagentDriver(
-		pi.events,
-		2000,
-		subagentTimeoutMs(),
-	);
-	const execDriver = new NodeExecDriver();
-
-	const primitives = createPrimitives(
-		{
-			prompt: promptDriver,
-			subagent: subagentDriver,
-			exec: execDriver,
-		},
-		{ logger: new NoopLogger() }, // TODO: wire PiSessionLogger in hardening
-	);
-
-	const runtime = await LuaRuntime.create(primitives, {
-		cpuSliceMs: 1000,
-		totalTimeoutMs: workflowTimeoutMs(),
-	});
-
-	try {
-		// Inject workflow args as a Lua global if provided
-		if (args !== undefined) {
-			runtime.inject({ _WF_ARGS: args });
-		}
-		const fullCode = LUA_SCHEMA_PREAMBLE + "\n" + code;
-		const results = await runtime.run(fullCode);
-		return results.length === 1 ? results[0] : results;
-	} finally {
-		await runtime.dispose();
+	if (params.path != null) {
+		return { kind: "path", value: String(params.path) };
 	}
+	return { kind: "inline", value: String(params.inline ?? "") };
 }

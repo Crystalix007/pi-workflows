@@ -29,6 +29,76 @@ export class NoopLogger implements WorkflowLogger {
 	runEnd(_error?: string): void {}
 }
 
+export interface SessionEntrySink {
+	appendEntry(customType: string, data?: unknown): void;
+}
+
+/** Persist workflow progress into the active Pi session as custom entries. */
+export class PiSessionLogger implements WorkflowLogger {
+	private readonly sink: SessionEntrySink;
+	private readonly customType: string;
+
+	constructor(sink: SessionEntrySink, customType = "pi-workflows") {
+		this.sink = sink;
+		this.customType = customType;
+	}
+
+	private append(event: string, payload: Record<string, unknown> = {}): void {
+		try {
+			this.sink.appendEntry(this.customType, {
+				event,
+				timestamp: Date.now(),
+				...payload,
+			});
+		} catch {
+			/* session logging must never break a workflow */
+		}
+	}
+
+	runStart(ref: string): void {
+		this.append("run_start", { workflowRef: ref });
+	}
+
+	step(record: StepRecord): void {
+		this.append("step", { ...record });
+	}
+
+	runEnd(error?: string): void {
+		this.append("run_end", error === undefined ? {} : { error });
+	}
+}
+
+/** Fan out logger callbacks to several loggers, isolating failures. */
+export class CompositeLogger implements WorkflowLogger {
+	private readonly loggers: WorkflowLogger[];
+
+	constructor(loggers: WorkflowLogger[]) {
+		this.loggers = loggers;
+	}
+
+	private each(fn: (logger: WorkflowLogger) => void): void {
+		for (const logger of this.loggers) {
+			try {
+				fn(logger);
+			} catch {
+				/* a broken logger must not break a workflow */
+			}
+		}
+	}
+
+	runStart(ref: string): void {
+		this.each((logger) => logger.runStart(ref));
+	}
+
+	step(record: StepRecord): void {
+		this.each((logger) => logger.step(record));
+	}
+
+	runEnd(error?: string): void {
+		this.each((logger) => logger.runEnd(error));
+	}
+}
+
 /** In-memory logger that collects records (useful for tests). */
 export class InMemoryLogger implements WorkflowLogger {
 	records: StepRecord[] = [];

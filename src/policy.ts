@@ -19,15 +19,24 @@ export const DEFAULT_POLICY: PolicyConfig = {
 
 // ---- halt report ----
 export class WorkflowHaltError extends Error {
+	readonly step: string;
+	readonly stepIndex: number;
+	readonly originalError?: unknown;
+	readonly partialResults?: unknown[];
+
 	constructor(
 		message: string,
-		readonly step: string,
-		readonly stepIndex: number,
-		readonly originalError?: unknown,
-		readonly partialResults?: unknown[],
+		step: string,
+		stepIndex: number,
+		originalError?: unknown,
+		partialResults?: unknown[],
 	) {
 		super(message);
 		this.name = "WorkflowHaltError";
+		this.step = step;
+		this.stepIndex = stepIndex;
+		this.originalError = originalError;
+		this.partialResults = partialResults;
 	}
 }
 
