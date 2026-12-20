@@ -20,11 +20,18 @@ import type {
 	JsonSchema,
 } from "./driver.ts";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import {
+	clipLine,
+	emitActivity,
+	type WorkflowLogger,
+} from "../logging.ts";
+
+type Schema = ReturnType<typeof Type.Any>;
 
 // ---- JsonSchema -> typebox converter ----
 function jsonSchemaToTypebox(s: JsonSchema): any {
 	if (!s.properties) return Type.Any();
-	const props: Record<string, any> = {};
+	const props: Record<string, Schema> = {};
 	for (const [k, v] of Object.entries(s.properties)) {
 		props[k] = fieldToTB(v);
 	}
@@ -39,7 +46,7 @@ function fieldToTB(f: JsonSchema): any {
 	else if (f.type === "array" && f.items)
 		inner = Type.Array(fieldToTB(f.items));
 	else if (f.type === "object" && f.properties) {
-		const p: Record<string, any> = {};
+		const p: Record<string, Schema> = {};
 		for (const [k, v] of Object.entries(f.properties)) p[k] = fieldToTB(v);
 		inner = Type.Object(p);
 	} else inner = Type.Any();
@@ -47,13 +54,37 @@ function fieldToTB(f: JsonSchema): any {
 	return inner;
 }
 
+function toolLabel(name: string): string {
+	return name === "__wf_structured_output" ? "structured_output" : name;
+}
+
+/** Extract only visible assistant text blocks (never thinking). */
+function assistantText(message: any): string {
+	const content = message?.content;
+	if (typeof content === "string") return content.trim();
+	if (!Array.isArray(content)) return "";
+	return content
+		.filter(
+			(part: any) =>
+				part &&
+				part.type === "text" &&
+				typeof part.text === "string" &&
+				part.text.trim(),
+		)
+		.map((part: any) => part.text.trim())
+		.join(" ")
+		.trim();
+}
+
 // ---- driver ----
 export class SdkPromptDriver implements PromptDriver {
 	private persistSession: any = null; // AgentSession for `continue` context
 	private modelRegistry?: ModelRegistry;
+	private logger?: WorkflowLogger;
 
-	constructor(modelRegistry?: ModelRegistry) {
+	constructor(modelRegistry?: ModelRegistry, logger?: WorkflowLogger) {
 		this.modelRegistry = modelRegistry;
+		this.logger = logger;
 	}
 
 	async run(opts: PromptOpts): Promise<PromptResult> {
@@ -116,6 +147,38 @@ export class SdkPromptDriver implements PromptDriver {
 				event.assistantMessageEvent?.type === "text_delta"
 			) {
 				finalText += event.assistantMessageEvent.delta;
+				return;
+			}
+			if (event.type === "tool_execution_start" && typeof event.toolName === "string") {
+				emitActivity(this.logger, {
+					primitive: "prompt",
+					kind: "tool",
+					text: toolLabel(event.toolName),
+				});
+				return;
+			}
+			if (
+				event.type === "tool_execution_end" &&
+				event.isError &&
+				typeof event.toolName === "string"
+			) {
+				emitActivity(this.logger, {
+					primitive: "prompt",
+					kind: "tool",
+					text: `${toolLabel(event.toolName)} failed`,
+					isError: true,
+				});
+				return;
+			}
+			if (event.type === "message_end" && event.message?.role === "assistant") {
+				const text = assistantText(event.message);
+				if (text) {
+					emitActivity(this.logger, {
+						primitive: "prompt",
+						kind: "text",
+						text: clipLine(text, 200),
+					});
+				}
 			}
 		});
 

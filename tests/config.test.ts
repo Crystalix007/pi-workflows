@@ -7,6 +7,7 @@ import {
 	parseTimeoutMs,
 	subagentTimeoutMs,
 	workflowTimeoutMs,
+	workflowTraceEnabled,
 } from "../src/config.ts";
 
 describe("parseTimeoutMs", () => {
@@ -88,5 +89,21 @@ describe("timeout env resolution", () => {
 			workflowTimeoutMs({ PI_WORKFLOWS_TIMEOUT_MS: "soon" }),
 			DEFAULT_WORKFLOW_TIMEOUT_MS,
 		);
+	});
+});
+
+describe("workflowTraceEnabled", () => {
+	it("enables trace for truthy env values only", () => {
+		for (const raw of ["1", "true", "TRUE", "yes", "on", " On "]) {
+			assert.strictEqual(workflowTraceEnabled({ PI_WORKFLOWS_TRACE: raw }), true);
+		}
+		for (const raw of [undefined, "", "0", "false", "off", "no"]) {
+			assert.strictEqual(
+				workflowTraceEnabled(
+					raw === undefined ? {} : { PI_WORKFLOWS_TRACE: raw },
+				),
+				false,
+			);
+		}
 	});
 });

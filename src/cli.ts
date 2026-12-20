@@ -4,7 +4,8 @@ import {
 	runWorkflowInNewSession,
 	type ExternalSessionMode,
 } from "./external.ts";
-import type { WorkflowLogger } from "./logging.ts";
+import { workflowTraceEnabled } from "./config.ts";
+import { createProgressLogger } from "./progress.ts";
 import type { WorkflowSourceKind } from "./runner.ts";
 
 interface CliOptions {
@@ -47,6 +48,9 @@ Options:
   --json                  Print machine-readable JSON
   --quiet                 Suppress progress events on stderr
   --help, -h              Show this help
+
+Environment:
+  PI_WORKFLOWS_TRACE=1    Stream agent tool calls and one-line model text
 `;
 }
 
@@ -195,25 +199,6 @@ function buildSource(
 	return { kind: "inline", specifier: opts.inline ?? "" };
 }
 
-function createProgressLogger(): WorkflowLogger {
-	return {
-		runStart(ref) {
-			process.stderr.write(`[wf] start ${ref}\n`);
-		},
-		step(record) {
-			const status = record.error ? "failed" : "ok";
-			process.stderr.write(
-				`[wf] step ${record.primitive} ${status} (${record.durationMs}ms)\n`,
-			);
-		},
-		runEnd(error) {
-			process.stderr.write(
-				`[wf] end${error ? ` failed: ${error}` : " ok"}\n`,
-			);
-		},
-	};
-}
-
 async function main(): Promise<void> {
 	let parsed: ReturnType<typeof parseArgs>;
 	try {
@@ -245,7 +230,9 @@ async function main(): Promise<void> {
 			sessionMode: opts.sessionMode,
 			loadExtensions: opts.loadExtensions,
 			timeoutMs: opts.timeoutMs,
-			...(opts.quiet ? {} : { logger: createProgressLogger() }),
+			...(opts.quiet
+				? {}
+				: { logger: createProgressLogger({ trace: workflowTraceEnabled() }) }),
 		});
 		if (opts.json) {
 			process.stdout.write(

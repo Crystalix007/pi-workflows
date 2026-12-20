@@ -55,11 +55,12 @@ export async function runWorkflow(
 	}
 
 	const logger = opts.logger ?? new NoopLogger();
-	const promptDriver = new SdkPromptDriver(opts.modelRegistry);
+	const promptDriver = new SdkPromptDriver(opts.modelRegistry, logger);
 	const subagentDriver = new RpcSubagentDriver(
 		opts.events,
 		2000,
 		subagentTimeoutMs(),
+		logger,
 	);
 	const execDriver = new NodeExecDriver(opts.cwd);
 	const primitives = createPrimitives(

@@ -85,3 +85,12 @@ export function subagentTimeoutMs(env: NodeJS.ProcessEnv = process.env): number 
 		DEFAULT_SUBAGENT_TIMEOUT_MS,
 	);
 }
+
+/**
+ * Whether CLI progress output should include live model activity
+ * (`PI_WORKFLOWS_TRACE`). Enabled by `1` / `true` / `yes` / `on`.
+ */
+export function workflowTraceEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = env.PI_WORKFLOWS_TRACE?.trim().toLowerCase();
+	return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}

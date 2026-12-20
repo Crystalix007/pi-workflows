@@ -222,6 +222,18 @@ Options: `--cwd <dir>` for the new session, `--agent-dir <dir>` for Pi config,
 file), `--no-extensions` to skip extension loading, `--timeout <ms>` to override
 the workflow wall-clock cap, and `--quiet` / `--json` for output control.
 
+Progress lines summarize each step with its task/command and a short result
+preview, e.g. `[wf] step 3 subagent ok (2m50s) [worker] "Annotate bursts" ->
+"Done"`. Set `PI_WORKFLOWS_TRACE=1` to also stream live agent activity — tool
+call names and one-line non-thinking assistant text — scoped by source:
+
+```text
+[wf]   subagent[worker] -> started: annotate bursts
+[wf]   subagent[worker] -> tool read
+[wf]   subagent[worker] -> tool bash
+[wf]   subagent[worker] -> "Found 12 bursts; checking captions."
+```
+
 ### Programmatic API
 
 ```ts
