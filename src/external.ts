@@ -1,13 +1,7 @@
-import {
-	createAgentSessionFromServices,
-	createAgentSessionServices,
-	createEventBus,
-	getAgentDir,
-	SessionManager,
-	type EventBus,
-} from "@earendil-works/pi-coding-agent";
-import { CompositeLogger, PiSessionLogger, type WorkflowLogger } from "./logging.ts";
-import { runWorkflow, type WorkflowSourceKind } from "./runner.ts";
+import type { EventBus } from "@earendil-works/pi-coding-agent";
+import type { WorkflowLogger } from "./logging.ts";
+import type { WorkflowSourceKind } from "./runner.ts";
+import { ensureHostModuleHooks } from "./host-modules.ts";
 
 export type ExternalSessionMode = "memory" | "persist";
 
@@ -49,78 +43,15 @@ export interface ExternalRunResult {
  * `subagent()` / `fanout()` can talk to `pi-subagents`'s in-process RPC bridge
  * and the workflow steps use this session's model registry and cwd. Workflow
  * progress is appended to the new session as `pi-workflows` custom entries.
+ *
+ * The Pi SDK is imported lazily after installing host-module fallbacks, so
+ * standalone CLI/API use works even when Pi's managed package install left no
+ * physical copy of the host-provided peers in node_modules.
  */
 export async function runWorkflowInNewSession(
 	opts: ExternalRunOptions,
 ): Promise<ExternalRunResult> {
-	const cwd = opts.cwd ?? process.cwd();
-	const agentDir = opts.agentDir ?? getAgentDir();
-	const eventBus = opts.eventBus ?? createEventBus();
-	const loadExtensions = opts.loadExtensions ?? true;
-
-	const services = await createAgentSessionServices({
-		cwd,
-		agentDir,
-		resourceLoaderOptions: {
-			eventBus,
-			...(loadExtensions ? {} : { noExtensions: true }),
-		},
-	});
-
-	const sessionManager =
-		(opts.sessionMode ?? "persist") === "memory"
-			? SessionManager.inMemory(cwd)
-			: SessionManager.create(cwd);
-
-	const { session } = await createAgentSessionFromServices({
-		services,
-		sessionManager,
-		sessionStartEvent: { type: "session_start", reason: "startup" },
-	});
-
-	try {
-		// Emits session_start to loaded extensions (initializes pi-subagents RPC).
-		await session.bindExtensions({});
-
-		const sessionLogger = new PiSessionLogger({
-			appendEntry: (customType, data) => {
-				session.sessionManager.appendCustomEntry(customType, data);
-			},
-		});
-		const logger = opts.logger
-			? new CompositeLogger([opts.logger, sessionLogger])
-			: sessionLogger;
-
-		const result = await runWorkflow({
-			events: eventBus,
-			specifier: opts.specifier,
-			kind: opts.kind ?? "inline",
-			args: opts.args,
-			modelRegistry: services.modelRegistry,
-			cwd,
-			logger,
-			timeoutMs: opts.timeoutMs,
-		});
-
-		return {
-			result,
-			sessionId: session.sessionId,
-			sessionFile: session.sessionFile,
-			cwd,
-		};
-	} finally {
-		try {
-			await session.extensionRunner.emit({
-				type: "session_shutdown",
-				reason: "quit",
-			});
-		} catch {
-			/* best-effort teardown */
-		}
-		try {
-			session.dispose();
-		} catch {
-			/* best-effort teardown */
-		}
-	}
+	ensureHostModuleHooks();
+	const { runWorkflowInNewSession: run } = await import("./external-session.ts");
+	return run(opts);
 }

@@ -13,9 +13,13 @@
     "wasmoon": "^1.16.0"
   },
   "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   },
   "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
     "typebox": {
       "optional": true
     }

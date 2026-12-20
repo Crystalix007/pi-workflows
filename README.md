@@ -244,10 +244,18 @@ Pi afterwards.
 
 ### Standalone setup
 
-Standalone Node execution needs the SDK dependencies available; this package
-now declares `typebox` alongside the Pi SDK dev dependency. Use Node 24 (or a
-TS-aware loader) when running `src/cli.ts` directly, or install the package and
-invoke the `pi-workflows` bin.
+Standalone Node execution needs the Pi SDK host. The host-provided packages
+(`@earendil-works/pi-coding-agent` and `typebox`, declared as `*` peer
+dependencies) are resolved normally first; when they are absent from
+`node_modules` — for example in Pi's managed git install, which intentionally
+omits host peers — the CLI falls back to the installed Pi host located through
+the `pi` executable on `PATH`. No manual symlinks or separate SDK install are
+needed.
+
+If `pi` is not on `PATH`, set `PI_WORKFLOWS_PI_PACKAGE` to the
+`@earendil-works/pi-coding-agent` package directory (or its `package.json`).
+Use Node 22.19+ or 24 when running `src/cli.ts` directly, or install the
+package and invoke the `pi-workflows` bin.
 
 ## More
 
