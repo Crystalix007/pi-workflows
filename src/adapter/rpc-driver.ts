@@ -30,6 +30,9 @@ export interface EventBus {
 const REQUEST = "subagents:rpc:v1:request";
 const REPLY_PREFIX = "subagents:rpc:v1:reply:";
 
+/** Concurrency used when a fanout does not name its own (pi-subagents' default). */
+const DEFAULT_FANOUT_CONCURRENCY = 4;
+
 type TerminalState = "complete" | "failed" | "stopped" | "paused";
 
 function terminalState(value: unknown): TerminalState | undefined {
@@ -486,56 +489,6 @@ export class RpcSubagentDriver implements SubagentDriver {
 		return details === undefined ? { text } : { text, details };
 	}
 
-	private readFanoutOutput(
-		asyncDir: string | undefined,
-		statusText: string,
-		terminal: TerminalState,
-		opts: FanoutOpts,
-	): FanoutResult {
-		const result = readAsyncResult(asyncDir);
-		const children = result?.results ?? result?.steps ?? [];
-		const terminalFailed = terminal !== "complete";
-		const results: FanoutChildResult[] = opts.tasks.map((task, index) => {
-			const child = children[index];
-			const text = child
-				? (child.output ??
-					child.finalOutput ??
-					readStepOutput(asyncDir!, index) ??
-					child.recentOutput?.join("\n") ??
-					child.summary ??
-					statusText)
-				: (readStepOutput(asyncDir!, index) ?? statusText);
-			const childState = terminalState(child?.state ?? child?.status);
-			let status: FanoutChildResult["status"] = "unknown";
-			if (childState) {
-				status = childState;
-			} else if (
-				child?.success === false ||
-				(child?.exitCode != null && child.exitCode !== 0) ||
-				terminalFailed
-			) {
-				status = "failed";
-			}
-			const details = child?.structuredOutput;
-			const result: FanoutChildResult = {
-				index,
-				agent: child?.agent ?? task.agent,
-				task: task.task,
-				text: text.trim(),
-				status,
-				ok: status === "complete" || (!terminalFailed && status === "unknown"),
-			};
-			if (details !== undefined) result.details = details;
-			return result;
-		});
-		const text =
-			results
-				.map((child) => (child.text ? `[${child.agent}] ${child.text}` : ""))
-				.filter(Boolean)
-				.join("\n\n") || statusText;
-		return { text, results, runId: result?.runId ?? result?.id };
-	}
-
 	async run(opts: SubagentOpts): Promise<SubagentResult> {
 		const timeoutMs = opts.timeoutMs ?? this.totalTimeoutMs;
 		const spawnParams: any = {
@@ -605,21 +558,93 @@ export class RpcSubagentDriver implements SubagentDriver {
 
 	async fanout(opts: FanoutOpts): Promise<FanoutResult> {
 		const timeoutMs = opts.timeoutMs ?? this.totalTimeoutMs;
+		const deadline = Date.now() + timeoutMs;
+		const multi = opts.tasks.length > 1;
+		for (let index = 0; index < opts.tasks.length; index++) {
+			const task = opts.tasks[index];
+			const label = multi ? `${task.agent}#${index + 1}` : task.agent;
+			this.emitStarted("fanout", label, task.task);
+		}
+
+		// pi-subagents 0.90 removed the top-level parallel `tasks` input from the
+		// RPC spawn surface ("Legacy top-level chain and parallel inputs were
+		// removed; use a workflow script"), so a fanout is launched as one
+		// single-child run per task, kept in flight together up to `concurrency`.
+		// The host's own concurrency and spawn budgets still apply to each launch.
+		const requested = Math.floor(
+			(opts.concurrency as number) || DEFAULT_FANOUT_CONCURRENCY,
+		);
+		const limit = Math.max(1, Math.min(requested, opts.tasks.length));
+		const results: Array<FanoutChildResult | undefined> = new Array(
+			opts.tasks.length,
+		);
+		let next = 0;
+		const worker = async (): Promise<void> => {
+			for (;;) {
+				const index = next++;
+				if (index >= opts.tasks.length) return;
+				results[index] = await this.fanoutChild(opts, index, deadline, timeoutMs);
+			}
+		};
+		const workers: Array<Promise<void>> = [];
+		for (let i = 0; i < limit; i++) workers.push(worker());
+		// allSettled, so a timed-out worker's rejection cannot leave its siblings'
+		// polling promises unhandled while the first rejection unwinds the batch.
+		const settled = await Promise.allSettled(workers);
+		const rejection = settled.find(
+			(entry): entry is PromiseRejectedResult => entry.status === "rejected",
+		);
+		if (rejection) throw rejection.reason;
+
+		const children = results as FanoutChildResult[];
+		const text =
+			children
+				.map((child) => (child.text ? `[${child.agent}] ${child.text}` : ""))
+				.filter(Boolean)
+				.join("\n\n") || "fanout produced no output";
+		const output: FanoutResult = { text, results: children };
+		if (children.some((child) => !child.ok)) {
+			throw new FanoutError("one or more fanout children failed", output);
+		}
+		return output;
+	}
+
+	/** Launch one fanout child as its own single-child async run and wait for it. */
+	private async fanoutChild(
+		opts: FanoutOpts,
+		index: number,
+		deadline: number,
+		timeoutMs: number,
+	): Promise<FanoutChildResult> {
+		const task = opts.tasks[index];
+		const multi = opts.tasks.length > 1;
+		const cwd = task.cwd ?? opts.cwd;
 		const spawnParams: any = {
-			tasks: opts.tasks.map((task) => ({
-				agent: task.agent,
-				task: task.task,
-				...(task.model ? { model: task.model } : {}),
-				...(task.cwd ? { cwd: task.cwd } : {}),
-				...(task.outputSchema ? { outputSchema: task.outputSchema } : {}),
-			})),
+			agent: task.agent,
+			task: task.task,
 			context: opts.context ?? "fresh",
 			async: true,
-			...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
-			...(opts.cwd ? { cwd: opts.cwd } : {}),
-			...(opts.worktree ? { worktree: true } : {}),
 		};
-		const spawnData = await this.rpc("spawn", spawnParams);
+		if (task.model) spawnParams.model = task.model;
+		if (cwd) spawnParams.cwd = cwd;
+		if (task.outputSchema) spawnParams.outputSchema = task.outputSchema;
+		if (opts.worktree) spawnParams.worktree = true;
+
+		let spawnData: any;
+		try {
+			spawnData = await this.rpc("spawn", spawnParams);
+		} catch (error) {
+			// A refused launch is that child's failure, not the end of the batch:
+			// the other children still settle and their results are returned.
+			return {
+				index,
+				agent: task.agent,
+				task: task.task,
+				text: `spawn failed: ${error instanceof Error ? error.message : String(error)}`,
+				status: "failed",
+				ok: false,
+			};
+		}
 		const details = spawnData?.details ?? {};
 		const target: any = {};
 		if (details.id) target.id = details.id;
@@ -629,17 +654,10 @@ export class RpcSubagentDriver implements SubagentDriver {
 		else if (details.asyncDir) target.dir = details.asyncDir;
 		const asyncDir: string | undefined =
 			details.asyncDir ?? details.dir ?? target.dir;
-		const multi = opts.tasks.length > 1;
-		for (let index = 0; index < opts.tasks.length; index++) {
-			const task = opts.tasks[index];
-			const label = multi ? `${task.agent}#${index + 1}` : task.agent;
-			this.emitStarted("fanout", label, task.task);
-		}
 
-		const start = Date.now();
 		for (;;) {
 			await this.sleep(this.pollIntervalMs);
-			if (Date.now() - start > timeoutMs) {
+			if (Date.now() > deadline) {
 				throw new Error(`fanout timed out after ${timeoutMs}ms`);
 			}
 			let statusData: any;
@@ -651,20 +669,25 @@ export class RpcSubagentDriver implements SubagentDriver {
 			const statusFile = readAsyncResult(asyncDir);
 			this.emitStatusActivity("fanout", asyncDir, statusFile, {
 				multi,
-				fallbackAgents: opts.tasks.map((task) => task.agent),
+				fallbackAgent: task.agent,
 			});
 			const text: string = statusData?.text ?? "";
 			const state =
-				terminalState(readAsyncResult(asyncDir)?.state) ??
+				terminalState(statusFile?.state) ??
 				terminalState(text.match(/\bState:\s*(\w+)\b/)?.[1]);
-			if (state) {
-				await this.sleep(500);
-				const output = this.readFanoutOutput(asyncDir, text, state, opts);
-				if (state !== "complete" || output.results.some((child) => !child.ok)) {
-					throw new FanoutError("one or more fanout children failed", output);
-				}
-				return output;
-			}
+			if (!state) continue;
+			await this.sleep(500);
+			const output = this.readOutput(asyncDir, text);
+			const result: FanoutChildResult = {
+				index,
+				agent: task.agent,
+				task: task.task,
+				text: (output.text ?? text).trim(),
+				status: state,
+				ok: state === "complete",
+			};
+			if (output.details !== undefined) result.details = output.details;
+			return result;
 		}
 	}
 }
