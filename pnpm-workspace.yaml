@@ -1,0 +1,2 @@
+allowBuilds:
+  '@google/genai@1.52.0': true
